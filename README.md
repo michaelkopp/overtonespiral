@@ -17,7 +17,8 @@ time, for watching one or several instruments as they sound.
 ## How to use
 
 1. Click **Measure** at the top of the page. The app opens in the mode it was last used in; in
-   *Observe* it shows the spectrum in real time but measures nothing (see below).
+   *Observe* it shows the spectrum and the partials sounding now, without analysing the strikes
+   (see below).
 2. Click **Microphone** and allow the browser to use your microphone.
 3. Strike your singing bowl.
 4. Wait a few seconds while the app records and analyses the ring-out. A line under the spiral
@@ -65,8 +66,8 @@ microphone, and every request the app made to the network), which *Copy log* put
 1. Click **Observe** at the top of the page.
 2. Click **Microphone** and play: the spiral shows what sounds now. The list *Sounding now* names
    the partials that have sounded for about ¾ s, with their frequencies and levels; it is renewed
-   once a second, and a partial that stops is dimmed before it leaves. Nothing is captured or
-   measured in this mode, so attacks do not matter and several instruments can play at once.
+   once a second, and a partial that stops is dimmed before it leaves. Strikes are not
+   captured or analysed in this mode, so several instruments can play at once.
 3. **Hold** (or the space bar) freezes the picture; press it again to continue.
 4. With a recording, Observe shows the spectrum at the cursor on the timeline: click or drag there
    to look at any moment, press the space bar to play from it, or **▶ All** to play from the start.
@@ -87,6 +88,19 @@ microphone, and every request the app made to the network), which *Copy log* put
   duration, continuity) with frequency in Hz, note name with octave and cents
   (A4 = 440 Hz by default; 432 Hz with a click on the centre of the spiral), ratio to the lowest partial, level, audibility and the standard
   uncertainty of the frequency.
+- Says whether the dominant and clear partials form a pattern. Each overtone whose audibility is
+  *dominant* or *clear* is compared with the fundamental (the lowest listed partial).
+  - **Harmonic**: all lie within ±15 cents of a whole-number multiple of the fundamental, as on a
+    string.
+  - **Quasi-harmonic**: all lie within ±15 cents of a semitone of the 12-tone scale built on the
+    fundamental, or of a natural harmonic.
+  - **Nearly quasi-harmonic**: at least one overtone lies farther off, but the deviations of all
+    these partials, the fundamental included, have a standard deviation of at most 17 cents about
+    their common mean, each weighted by its loudness (the power of its peak level, corrected for the
+    ear's sensitivity). This needs at least two dominant or clear overtones.
+  - **Inharmonic**: none of the above.
+
+  The list shows the interval and its deviation for each of these overtones.
 - Resolves split modes: a long-window zoom spectrum separates beating pairs and reports the beat
   rate and the partner frequency; beats too fast-decaying to separate are measured from the
   periodicity of the amplitude envelope, and the uncertainty is widened to cover both modes.

@@ -152,6 +152,11 @@ td.hz small, td.conf small, td.lv small { display: block; font: 11px var(--mono)
 td.lv { font: 12px var(--mono); color: var(--dim); white-space: nowrap; }
 td.lv .lvv { font-weight: 500; font-size: 13px; }
 td.lv small.aud { font: 600 10px var(--ui); letter-spacing: .07em; text-transform: uppercase; }
+/* harmonic pattern of the dominant and clear partials (Measure) */
+.pattern { margin: 0; font-size: 13px; color: var(--dim); text-wrap: pretty; }
+.pattern b { display: inline-block; margin-right: 6px; padding: 1px 9px; border: 1px solid currentColor; border-radius: 999px; font: 600 12px/1.5 var(--ui); }
+.pattern .harm { color: var(--good); } .pattern .quasi { color: var(--quartz); } .pattern .nearly { color: var(--quartz); border-style: dashed; } .pattern .inh { color: var(--warn); }
+td.hz small.pat { color: var(--good); } td.hz small.pat.off { color: var(--warn); }
 td.conf { width: 104px; font: 12px var(--mono); }
 .meter { display: flex; align-items: center; gap: 7px; }
 .meter .bar { flex: 1; height: 5px; border-radius: 3px; background: var(--rule); overflow: hidden; }
@@ -295,6 +300,7 @@ tr.fading td { opacity: .42; transition: opacity .4s; }                     /* O
       <div class="ledger-head">
         <h2>Partials <span id="countTxt"></span></h2>
         <p class="why" id="whyTxt">Open a recording or start the microphone.</p>
+        <p class="pattern" id="patTxt" hidden></p>
         <div class="ledger-tools" id="ledgerTools"></div>
       </div>
       <div class="tablewrap">
@@ -1445,7 +1451,7 @@ const measOk = t => t.conf >= MEAS.thr && t.rel >= -MEAS.dyn;       // a confide
 function cellCfg() { return { f0: F0, cellCents: CELL_CENTS, range: 100 }; }
 function confColor(c) { return c >= 0.85 ? 'var(--good)' : c >= 0.6 ? 'var(--warn)' : 'var(--bad)'; }
 /* ---------------- version and event log (Settings → About this copy) ---------------- */
-const APP_VERSION = '1.7', APP_BUILD = '99a6d1561523';    // set by the build; APP_BUILD also names the offline copy
+const APP_VERSION = '1.11', APP_BUILD = '3db27b2c08d5';    // set by the build; APP_BUILD also names the offline copy
 const LOG_KEY = 'overtone-spiral-log';
 let evlog = []; try { evlog = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) {}
 function logEvent(msg) {
@@ -1833,6 +1839,67 @@ function listTones(res, all) {
   audibility(ok);
   return all ? out : ok;
 }
+/* Harmonic pattern of the dominant and clear partials (by audibility). Each such overtone is compared with the fundamental (the lowest
+   listed partial). Harmonic: all lie within PAT.tol cents of an integer multiple, as on a string. Quasi-harmonic:
+   all lie within PAT.tol of a semitone of the 12-tone scale built on the fundamental, or of an integer multiple
+   (the 5th harmonic is 14 cents below its semitone, so the semitones alone would reject nearly pure major thirds).
+   Nearly quasi-harmonic: some overtone is farther off, but the deviations of the fundamental (0) and of at least two
+   overtones have a loudness-weighted standard deviation of at most PAT.sd cents about their weighted mean (see
+   patternScatter).
+   tones: ascending, with t.aud set. Sets t.pat on the overtones used; returns {kind, used} or null. */
+const PAT = { tol: 15, maxHarm: 16, sd: 17, aud: ['dominant', 'clear'] };
+const IVAL = ['', 'm2', 'M2', 'm3', 'M3', '4th', 'tritone', '5th', 'm6', 'M6', 'm7', 'M7'];
+// smallest weighted standard deviation (cents) about the weighted mean, each overtone taken to the semitone or harmonic next
+// to the shifted scale; weights: the power of the peak level corrected for the ear's sensitivity (as for the audibility)
+function patternScatter(fund, used) {
+  const W = [fund].concat(used).map(t => Math.pow(10, t.aud.w / 10)), sum = W.reduce((a, b) => a + b, 0);
+  const C = [[0]].concat(used.map(({ pat: p }) => [p.dS, p.dS > 0 ? p.dS - 100 : p.dS + 100].concat(p.h <= PAT.maxHarm && Math.abs(p.dH) <= 50 ? [p.dH] : [])));
+  let best = { sd: Infinity, mean: 0 };
+  for (let m = -100; m <= 100; m += 0.5) {
+    const x = C.map(c => c.reduce((a, b) => (Math.abs(b - m) < Math.abs(a - m) ? b : a)));
+    const mean = x.reduce((a, v, i) => a + W[i] * v, 0) / sum, sd = Math.sqrt(x.reduce((a, v, i) => a + W[i] * (v - mean) ** 2, 0) / sum);
+    if (sd < best.sd) best = { sd, mean };
+  }
+  return best;
+}
+function harmonicPattern(tones) {
+  for (const t of tones) t.pat = null;
+  if (!tones.length) return null;
+  const f1 = tones[0].f, used = [];
+  for (const t of tones.slice(1)) {
+    const c = 1200 * Math.log2(t.f / f1), semi = Math.round(c / 100);
+    if (!t.aud || !PAT.aud.includes(t.aud.cat.key) || semi < 1) continue;      // semi 0: a split fundamental
+    const h = Math.max(2, Math.round(t.f / f1)), dS = c - 100 * semi, dH = 1200 * Math.log2(t.f / f1 / h);
+    t.pat = { semi, h, dS, dH, okS: Math.round(Math.abs(dS)) <= PAT.tol, okH: h <= PAT.maxHarm && Math.round(Math.abs(dH)) <= PAT.tol };
+    used.push(t);
+  }
+  if (!used.length) return { kind: 'none', used };
+  const sc = used.length > 1 ? patternScatter(tones[0], used) : null;                // one overtone has no mean worth the name
+  const kind = used.every(t => t.pat.okH) ? 'harmonic' : used.every(t => t.pat.okS || t.pat.okH) ? 'quasi' : sc && sc.sd <= PAT.sd ? 'nearly' : 'inharmonic';
+  for (const t of used) {
+    const p = t.pat, o = Math.floor(p.semi / 12), iv = IVAL[p.semi % 12];
+    const asH = p.okH && (kind === 'harmonic' || !p.okS), d = Math.round(asH ? p.dH : p.dS);
+    p.ok = p.okS || p.okH;
+    p.text = (asH ? 'harmonic ' + p.h : [o ? (o > 1 ? o + ' oct' : 'oct') : '', iv].filter(Boolean).join('+')) + ' ' + (d < 0 ? '\u2212' : '+') + Math.abs(d) + '\u00a0¢';
+  }
+  return { kind, used, sc };
+}
+const PAT_NAME = { harmonic: 'Harmonic', quasi: 'Quasi-harmonic', nearly: 'Nearly quasi-harmonic', inharmonic: 'Inharmonic' };
+function patternText(p) {
+  const one = p.used.length === 1, off = p.used.filter(t => !t.pat.ok).length, n = p.used.length;
+  const who = one ? 'The one dominant or clear overtone' : (n === 2 ? 'Both' : `All ${n}`) + ' dominant and clear overtones', v = one ? ' is' : ' are';
+  if (p.kind === 'none') return 'No overtone is dominant or clear, so there is no pattern to judge.';
+  if (p.kind === 'harmonic') return `${who}${v} within ${PAT.tol} ¢ of a multiple of the fundamental, as on a string.`;
+  if (p.kind === 'quasi') return `${who}${v} within ${PAT.tol} ¢ of a semitone above the fundamental or of a natural harmonic.`;
+  const sc = p.sc ? ` The partials scatter by ${p.sc.sd.toFixed(1)} ¢ about their common mean (standard deviation weighted by loudness); ` : '';
+  if (p.kind === 'nearly') return `${off} of the ${n} dominant and clear overtones ${off === 1 ? 'is' : 'are'} more than ${PAT.tol} ¢ off.${sc}up to ${PAT.sd} ¢ counts as nearly quasi-harmonic.`;
+  return (one ? 'The one dominant or clear overtone is' : `${off} of the ${n} dominant and clear overtones ${off === 1 ? 'is' : 'are'}`) + ` more than ${PAT.tol} ¢ away from the semitones above the fundamental and from its natural harmonics.` + (sc ? sc + `the limit for nearly quasi-harmonic is ${PAT.sd} ¢.` : '');
+}
+function renderPattern(p) {
+  const el = $('#patTxt'); el.hidden = !p;
+  if (!p) return;
+  el.innerHTML = (p.kind === 'none' ? '' : `<b class="${{ harmonic: 'harm', quasi: 'quasi', nearly: 'nearly', inharmonic: 'inh' }[p.kind]}">${PAT_NAME[p.kind]}</b>`) + patternText(p);
+}
 function seenCount(t) {
   const M = micSession(); if (!M) return null;
   const caps = M.captures.filter(c => c.count > 0);
@@ -1868,6 +1935,7 @@ function renderObsTable() {
   $('#refTxt').textContent = st.source ? `A4 = ${(+S.a4).toFixed(2)} Hz · 12-TET · partials heard for ¾ s or more, within ${Math.min(40, +S.dyn)} dB of the strongest; renewed every second` : '';
 }
 function renderTable() {
+  renderPattern(null);
   if (observing()) return renderObsTable();
   setTableHead('measure');
   const body = $('#toneBody'); body.textContent = '';
@@ -1876,6 +1944,7 @@ function renderTable() {
   if (!res) { $('#countTxt').textContent = ''; empty.hidden = false; empty.textContent = st.mic ? 'Strike or play the instrument. A measurement is taken automatically after each attack.' : 'No measurement yet.'; $('#rejBtn').textContent = ''; return; }
   const rows = listTones(res, st.showRejected);
   const ok = rows.filter(t => t.isOk);
+  renderPattern(harmonicPattern(ok));
   $('#countTxt').textContent = ok.length + (ok.length === 1 ? ' tone' : ' tones');
   const hidden = res.tones.filter(t => !t.isOk && (t.conf >= 0.1 || t.background) && t.rel >= -S.dyn).length;
   const rej = $('#rejBtn');
@@ -1894,7 +1963,7 @@ function renderTable() {
     tr.innerHTML =
       `<td class="idx">${t.isOk ? t.n : '·'}${t.isOk && t.n === 1 ? '<span class="f1">fund.</span>' : ''}</td>` +
       `<td class="note">${ni.name}${ni.octave}<span class="c">${cents}</span></td>` +
-      `<td class="hz"${beatTip ? ` title="${beatTip}"` : ''}>${t.f.toFixed(2)} Hz<small>×${t.ratio.toFixed(3)}${t.background ? ' · background' : ''}</small>${t.beat ? `<small>beats ${t.beat.toFixed(2)} Hz</small>` : ''}</td>` +
+      `<td class="hz"${beatTip ? ` title="${beatTip}"` : ''}>${t.f.toFixed(2)} Hz<small>×${t.ratio.toFixed(3)}${t.background ? ' · background' : ''}</small>${t.beat ? `<small>beats ${t.beat.toFixed(2)} Hz</small>` : ''}${t.isOk && t.pat ? `<small class="pat${t.pat.ok ? '' : ' off'}">${t.pat.text}</small>` : ''}</td>` +
       (t.aud ? `<td class="lv" title="${audTip(t)}"><span class="lvv" style="color:${t.aud.cat.color}">${fmt(t.rel, 1)} dB</span><small class="aud" style="color:${t.aud.cat.color}">${t.aud.cat.key}</small>${seen ? `<small>in ${seen} captures</small>` : ''}</td>`
              : `<td class="lv">${fmt(t.rel, 1)} dB${seen ? `<small>in ${seen} captures</small>` : ''}</td>`) +
       `<td class="conf" title="${tip}"><div class="meter"><span class="bar"><i style="width:${(100 * t.conf).toFixed(0)}%;background:${confColor(t.conf)}"></i></span>${(100 * t.conf).toFixed(0)}%</div><small>±${t.unc.toFixed(2)} ¢</small></td>`;
@@ -1921,7 +1990,7 @@ function windowText() {
 }
 function observeText() {
   const held = st.obs.hold ? ' <b>Held</b>: press Hold again to resume.' : '';
-  if (st.mic) return 'Real-time view of the microphone. The list shows the partials that have sounded for about ¾ s and is renewed every second. Nothing is measured or captured in this mode.' + held;
+  if (st.mic) return 'Real-time view of the microphone. The list shows the partials that have sounded for about ¾ s and is renewed every second. These are momentary values; for an analysis of each strike, with confidence and uncertainty, use Measure.' + held;
   if (st.play) return 'Real-time view of the playback. The list shows the partials that have sounded for about ¾ s and is renewed every second.' + held;
   if (st.source === 'file' && st.obs.t != null) return `The spectrum as heard at <b>${st.obs.t.toFixed(2)} s</b>. Click or drag on the timeline to look at another moment; the space bar plays from there.`;
   if (st.source === 'mic') return 'Real-time view of the microphone, as it was when the microphone was switched off.';
@@ -3289,6 +3358,12 @@ function tableRow(n, f, ratio, rel, conf, unc, beat, partnerF, aud) {
     + padS(conf == null ? '-' : (100 * conf).toFixed(0) + ' %', 12, true) + padS(num(unc, 2), 10, true) + padS(beat ? (+beat).toFixed(2) : '-', 11, true) + padS(partnerF ? (+partnerF).toFixed(2) : '-', 14, true);
 }
 function obsPeaks() { return st.obs.has ? (st.obs.hold || st.obs).peaks : []; }
+function pushPattern(L, tones) {
+  const p = harmonicPattern(tones); if (!p) return;
+  L.push('');
+  L.push('Pattern:     ' + (p.kind === 'none' ? '' : PAT_NAME[p.kind] + '. ') + patternText(p));
+  if (p.used.length) L.push('             ' + p.used.map(t => noteOf(t.f).str + ': ' + t.pat.text).join('; '));
+}
 function buildText() {
   const obs = observing();
   const tones = !obs && st.result ? listTones(st.result) : [];
@@ -3321,6 +3396,7 @@ function buildText() {
     const hdr = tableHeader(); L.push(hdr); L.push('-'.repeat(hdr.length));
     for (const t of tones) L.push(tableRow(t.n, t.f, t.ratio, t.rel, t.conf, t.unc, t.beat, t.partner ? t.partner.f : null, t.aud));
     if (!tones.length) L.push('(no partial reached the confidence threshold)');
+    pushPattern(L, tones);
   }
   for (const b of bowls) {
     L.push('');
@@ -3331,6 +3407,7 @@ function buildText() {
     const f1 = b.partials.length ? b.partials[0].f : 1;
     const qs = b.partials.map(q => Object.assign({}, q)); audibility(qs);
     qs.forEach((q, i) => L.push(tableRow(i + 1, q.f, q.f / f1, q.rel, q.conf, q.unc, q.beat, q.partnerF, q.aud)));
+    if (qs.some(q => q.conf != null)) pushPattern(L, qs);
   }
   L.push('');
   if (obs) L.push('Real-time values follow the sound with a short smoothing time; for measured frequencies with uncertainties use Measure mode.');
